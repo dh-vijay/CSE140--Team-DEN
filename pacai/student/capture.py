@@ -8,6 +8,7 @@ import pacai.core.board
 import pacai.core.gamestate
 import pacai.pacman.board
 import pacai.search.distance
+import pacai.util.alias
 
 UNREACHABLE: float = 1000.0
 """ Distance used when no path exists. """
@@ -266,14 +267,42 @@ class SlugOffense(SlugDefense):
 
         self.history_weight = 1.5
         self._lead_mode: bool = False
+        # defending mode
+        self._defend_mode: bool = False
 
     def get_action(self, state: pacai.core.gamestate.GameState) -> pacai.core.action.Action:
         typed_state = typing.cast(pacai.capture.gamestate.GameState, state)
 
+        # if we have an invader, closest agent comes back to defend
+        # get invader positions, current position and teammate position
+        invaders = typed_state.get_invader_positions(self.agent_index)
+        pos = typed_state.get_agent_position(self.agent_index)
+        teammate = typed_state.get_ally_positions(self.agent_index)
+        # if there are invaders (if not -> skip)
+        self._defend_mode = False
+        if (len(invaders) != 0):
+            # if alive but teammate dead
+            if (pos is not None) and (len(teammate) == 0):
+                # become defense
+                self._defend_mode = True
+            # if both agents alive
+            elif (pos is not None) and (len(teammate) > 0):
+                # self dist
+                self_dist = self.nearest(pos, invaders.values())
+                # teammate dist
+                teammate_dist = self.nearest(list(teammate.values())[0], invaders.values())
+                # if self closer
+                if (self_dist < teammate_dist):
+                    self._defend_mode = True
+                # if tie, lower index goes
+                elif (self_dist == teammate_dist):
+                    if (self.agent_index < (list(teammate.keys())[0])):
+                        self._defend_mode = True
+
         # Decide once per turn: if we are ahead, come home and defend the lead.
         lead = typed_state.get_normalized_score(self.agent_index)
         self._lead_mode = USE_LEAD_DEFENSE and (lead >= LEAD_TO_DEFEND)
-        self.history_weight = 0.0 if (self._lead_mode) else 1.5
+        self.history_weight = 0.0 if (self._lead_mode or self._defend_mode) else 1.5
 
         return super().get_action(state)
 
@@ -283,7 +312,7 @@ class SlugOffense(SlugDefense):
             # We got eaten.
             return DEATH_VALUE
 
-        if (self._lead_mode):
+        if (self._lead_mode or self._defend_mode):
             # Defend the lead, but do not walk into a ghost on the way home.
             if (successor.is_pacman(self.agent_index)):
                 if (self.nearest(position, self.dangerous_ghosts(successor)) <= 1):
